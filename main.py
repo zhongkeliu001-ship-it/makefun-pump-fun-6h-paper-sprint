@@ -52,13 +52,13 @@ MAX_BUYERS = 3         # distinct non-creator buyers seen before entry, at most
 SKIP_DEV_SOLD = True   # creator sold before entry: skip the coin
 
 # --- exits --------------------------------------------------------------------
-TP_SOL = 0.40          # sell all once the position is worth this much over cost
+TP_SOL = 0.15          # sell all once the position is worth this much over cost
 SL_SOL = 0.12          # sell all once it is worth this much under cost
-TP1_SOL = 0.12         # first take-profit step: sell half once up this much
+TP1_SOL = 10.0         # first take-profit step: sell half once up this much
 TP1_PART = 0.5         # share of the position sold at the first take-profit
-TRAIL_ARM_SOL = 0.15   # trailing stop arms once value reaches cost * (1 + arm)
+TRAIL_ARM_SOL = 10.0   # trailing stop arms once value reaches cost * (1 + arm)
 TRAIL_SOL = 0.20       # trailing stop: exit on a fall of this much from the peak
-MAX_HOLD = 120         # exit after holding this many slots
+MAX_HOLD = 10         # exit after holding this many slots
 EXIT_ON_DEV_SELL = True  # exit when the creator sells while held
 BUY_SLIP_BPS = 10000   # slippage allowed on buys
 SELL_SLIP_BPS = 10000  # sells go out wide open
