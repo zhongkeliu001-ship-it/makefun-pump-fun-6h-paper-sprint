@@ -8,21 +8,29 @@ A deterministic paper-trading bot for the [Pump.fun 6H Paper Sprint](https://mak
 
 ## Strategy
 
-Momentum with strict risk control, Python standard library only:
+Hot-launch sniper with a wide stop, Python standard library only:
 
-- **Entry:** a curve becomes a buy only once it is old enough to have shaken
-  out its launch dump (400+ slots) and its recent tape (40 slots) shows broad,
-  accelerating buy pressure — net inflow ≥ 0.8 SOL, ≥ 3 buys from ≥ 4 distinct
-  wallets, price up 4–120% and still within 8% of its window high, with the
-  newer half of the window out-flowing the older half.
-- **Sizing:** a small first stake (0.04 SOL), pyramided into strength in
-  0.15 SOL adds up to 1.2 SOL per coin, at most 5 momentum positions and
-  6 SOL of exposure at once.
-- **Exits:** whole-position sells on a 25% stop loss, a 35% trailing stop
-  (armed at +8%), a fade of inflow, or a 1200-slot hold limit.
+- **Entry:** buy only in the first 10 slots after creation, and only launches
+  that are already hot — at least 8 trades seen, creator bought 0.1–2.5 SOL
+  in the create slot and has not sold, real reserves 1–30 SOL, at least one
+  non-creator buyer, others have not sold more than they bought, and net
+  flow over the last 10 slots is not negative.
+- **Sizing:** 0.3 SOL per coin (each reply still capped at 1% of real
+  reserves), at most 5 positions open.
+- **Exits:** whole-position sells at +20% take-profit, at −50%, after 300
+  slots held, or the moment the creator sells while held. Losers are cut
+  by the hold limit, not by a tight stop — early volatility shakes tight
+  stops out for nothing.
 - **Guardrail pacing:** tiny 0.01 SOL probe round trips keep the run above
-  the bar of round trips on at least 20 coins when fills or coins lag the
-  elapsed share of the 6-hour window.
+  the bar of round trips on at least 20 coins when coins lag the elapsed
+  share of the 6-hour window (the sniper itself normally trades ~90 coins,
+  so this rarely fires).
+
+Parameters were chosen on the dev window with the kit's own simulator
+(`baselines/pilot/sniper/tools/grid.ts`), preferring flat regions over
+single best cells: the winning region is broad (TP 15–20%, SL 40–100% all
+tie, hold 300–600 all tie, both window halves positive). Dev-window score:
+about +0.62 SOL net PnL, max drawdown ~0.02, guardrails met.
 
 Everything is deterministic: no clock, no environment reads, no unseeded
 randomness — the two graded executions produce byte-identical action logs.

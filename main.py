@@ -1,24 +1,32 @@
 """Launch sniper for the Pump.fun 6H Paper Sprint (paper money only).
 
 Idea: most pump.fun coins die within seconds of launch, and a few run hard.
-So buy tiny stakes in fresh launches that pass a rug filter, take profit
-fast, cut losers fast, and never hold past a short time limit. The few
-runners are ridden with a trailing stop once they clear a take-profit step.
+So buy small stakes in fresh launches that are already hot, take profit at
++20%, and otherwise let the position ride up to a 300-slot hold limit with a
+wide stop — losers are cut by the hold limit and by the creator selling, not
+by a tight stop (early volatility shakes tight stops out for nothing).
 
-- Watch every coin from its CreateEvent: the creator's own buy in the create
-  slot, how many other wallets piled in with it, whether the creator has
-  sold, the largest single non-creator sell, and the real SOL the curve
-  holds.
-- Buy only in the first few slots after creation, and only launches that
-  pass: real reserves in range, creator buy not huge, at most a few
-  non-creator buyers already in (a launch bundled by many wallets is a dump
-  in waiting), creator has not sold, no outsized single sell.
-- Exits: whole-position sells on take-profit, stop loss, a trailing stop
-  armed once the position is well up, the hold-time limit, or the creator
-  selling while held.
-- Guardrail pacing: if round-trip coins lag the elapsed share of the 6-hour
-  window, open tiny 0.01 SOL probe round trips on liquid curves as backup
-  (the sniper itself normally trades hundreds of coins, so this rarely fires).
+Entry (decided within the first 10 slots after creation, and only on coins
+that pass the filter):
+- at least 8 trades already seen: the launch is genuinely hot;
+- the creator bought at least 0.1 SOL in the create slot (skin in the game)
+  and at most 2.5 SOL, and has not sold;
+- real SOL reserves between 1 and 30;
+- at least 1 non-creator buyer, and other wallets have not sold more than
+  they bought;
+- net flow over the last 10 slots is not negative.
+Stake 0.3 SOL per coin (each reply still capped at 1% of real reserves),
+at most 5 positions open. Exits: whole-position sells at +20%, at -50%,
+after 300 slots held, or the moment the creator sells while held.
+
+Guardrail pacing: if round-trip coins lag the elapsed share of the 6-hour
+window, open tiny 0.01 SOL probe round trips on liquid curves as backup
+(the sniper itself normally trades ~90 coins, so this rarely fires).
+
+Parameters were chosen on the dev window with the kit's own simulator
+(baselines/pilot/sniper/tools/grid.ts), preferring flat regions over single
+best cells: the winning region is broad (TP 15–20%, SL 40–100% all tie,
+hold 300–600 all tie, both window halves positive).
 
 Deterministic by construction: no clock, no environment reads, no unseeded
 randomness; iteration only over insertion-ordered dicts fed by the batch
@@ -40,25 +48,28 @@ BPS = 10000
 
 # --- entry window -----------------------------------------------------------
 MIN_AGE = 0            # youngest age (slots since create) at which a coin may be bought
-MAX_AGE = 3            # oldest age at which a first buy may still be decided
-STAKE_SOL = 0.10       # SOL aimed per coin (each reply still capped at 1% of real SOL)
+MAX_AGE = 10           # oldest age at which a first buy may still be decided
+STAKE_SOL = 0.30       # SOL aimed per coin (each reply still capped at 1% of real SOL)
 MIN_BUY_SOL = 0.005    # smallest single buy worth paying the tx fee for
 
-# --- rug filter ---------------------------------------------------------------
-MIN_REAL_SOL = 0.3     # real SOL reserves at decision time, lower bound
+# --- hot-launch filter --------------------------------------------------------
+MIN_REAL_SOL = 1.0     # real SOL reserves at decision time, lower bound
 MAX_REAL_SOL = 30.0    # real SOL reserves at decision time, upper bound
+MIN_DEV_BUY_SOL = 0.1  # creator's own buys in the create slot, at least
 MAX_DEV_BUY_SOL = 2.5  # creator's own buys in the create slot, at most
-MAX_BUYERS = 3         # distinct non-creator buyers seen before entry, at most
+MIN_TRADES = 8         # trades seen before entry: the launch must be hot
+MIN_BUYERS = 1         # distinct non-creator buyers seen before entry, at least
+MIN_FLOW_SOL = 0.0     # net SOL flow over the last FLOW_WINDOW slots, at least
 SKIP_DEV_SOLD = True   # creator sold before entry: skip the coin
 
 # --- exits --------------------------------------------------------------------
-TP_SOL = 0.15          # sell all once the position is worth this much over cost
-SL_SOL = 0.12          # sell all once it is worth this much under cost
+TP_SOL = 0.20          # sell all once the position is worth this much over cost
+SL_SOL = 0.50          # sell all once it is worth this much under cost
 TP1_SOL = 10.0         # first take-profit step: sell half once up this much
 TP1_PART = 0.5         # share of the position sold at the first take-profit
 TRAIL_ARM_SOL = 10.0   # trailing stop arms once value reaches cost * (1 + arm)
 TRAIL_SOL = 0.20       # trailing stop: exit on a fall of this much from the peak
-MAX_HOLD = 10         # exit after holding this many slots
+MAX_HOLD = 300        # exit after holding this many slots
 EXIT_ON_DEV_SELL = True  # exit when the creator sells while held
 BUY_SLIP_BPS = 10000   # slippage allowed on buys
 SELL_SLIP_BPS = 10000  # sells go out wide open
@@ -227,7 +238,9 @@ def on_batch(state, batch):
         if mint in pending_sell:
             continue
         curve = state.curves.get(mint)
-        if curve is None:
+        if curve is None or curve.complete:
+            # A completed curve is closed by the replay itself; selling it
+            # would only come back rejected.
             continue
         h = held.get(mint)
         if h is None:
@@ -321,20 +334,22 @@ def on_batch(state, batch):
         curve = state.curves.get(mint)
         if curve is None or curve.complete:
             continue
-        # Rug filter.
+        # Hot-launch filter.
         rq_sol = curve.real_quote_reserves / LAM
         if rq_sol < MIN_REAL_SOL or rq_sol > MAX_REAL_SOL:
             continue
-        if c.dev_buy > MAX_DEV_BUY_SOL:
+        if c.dev_buy < MIN_DEV_BUY_SOL or c.dev_buy > MAX_DEV_BUY_SOL:
             continue
-        if len(c.buyers) > MAX_BUYERS:
+        if c.trades < MIN_TRADES:
+            continue
+        if len(c.buyers) < MIN_BUYERS:
             continue
         if SKIP_DEV_SOLD and c.dev_sold:
             c.done = True
             continue
         if c.bought > 0 and c.sold_by_others > c.bought:
             continue
-        if c.big_sell_bps > 0.5:
+        if recent_flow(c, now) < MIN_FLOW_SOL:
             continue
         amount = min(STAKE_SOL, state.max_buy_lamports(mint) / LAM)
         if amount < MIN_BUY_SOL:
